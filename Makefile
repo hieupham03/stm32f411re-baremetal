@@ -8,10 +8,12 @@ BUILD     := build
 INCS      := -Iapp/inc -Ibsp/inc -Icore/inc
 
 SRCS      := app/src/main.c \
+             app/src/protocol.c \
              bsp/src/bsp.c \
              bsp/src/gpio.c \
              bsp/src/systick.c \
              bsp/src/button.c \
+             bsp/src/uart.c \
              core/src/startup_stm32f411xe.c \
              core/src/system_stm32f4xx.c
 

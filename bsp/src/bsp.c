@@ -5,4 +5,7 @@ void BSP_Init(void) {
     GPIO_InitLED();
     Button_Init();
 
+    UART2_Init(115200);
+    UART2_EnableRxInterrupt();
+
 }
