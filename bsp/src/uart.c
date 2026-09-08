@@ -76,7 +76,7 @@ void UART2_EnableRxInterrupt(void) {
     USART2->CR1 |= USART_CR1_RXNEIE;
 
     /* 
-     * Cấu hình NVIC                                             *
+     * Cấu hình NVIC                 
     */
     NVIC_SetPriority(USART2_IRQn, 1);
     NVIC_EnableIRQ(USART2_IRQn);

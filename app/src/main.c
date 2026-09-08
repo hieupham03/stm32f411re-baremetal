@@ -1,101 +1,123 @@
-#include "bsp.h"
+#include <stdint.h>
+#include <stdbool.h>
+#include "stm32f411xe.h"
+#include "gpio.h"
+#include "systick.h"
+#include "uart.h"
+#include "dma.h"
 #include "protocol.h"
-#include <stddef.h>
+#include "main.h"
 
-volatile uint8_t g_mode = 0;
+/* --- Cấu hình chế độ chạy --- */
+#define MODE_GPIO           1
+#define MODE_SYSTICK        2
+#define MODE_UART           3
+#define MODE_EXTI           4
+#define MODE_PROTOCOL       5
+#define MODE_DMA            6
 
-/**
- * @brief Tác vụ nhấp nháy LED theo chu kỳ
- */
-static void Task_BlinkLED(void) {
-    static uint32_t last_toggle = 0;
+#define APP_MODE            MODE_DMA
 
-    if (g_mode == 0) {
-        if (get_tick() - last_toggle >= 500) {
-            GPIO_ToggleLED();
-            last_toggle = get_tick();
-        }
-    }
-}
-
-/**
- * @brief Tác vụ phân tích và xử lý gói tin Protocol từ UART
- */
-static void Task_ProcessProtocol(void) {
-    uint8_t rx_byte;
-    Packet_t rx_packet;
-
-    // Rút từng byte từ Ring Buffer
-    while (UART2_RxBuffer_Read(&rx_byte)) {
-        if (Protocol_ParseChar(rx_byte, &rx_packet)) {
-            switch (rx_packet.cmd) {
-                case 0x01: {
-                    // Lệnh 0x01: Điều khiển LED
-                    if (rx_packet.len >= 1) {
-                        g_mode = 1; // Tắt auto blink
-                        uint8_t led_state = rx_packet.payload[0];
-                        GPIO_WriteLED(led_state);
-
-                        // Gửi phản hồi ACK (CMD = 0x81) kèm trạng thái hiện tại
-                        Protocol_SendPacket(0x81, &led_state, 1);
-                    }
-                    break;
-                }
-
-                case 0x02: {
-                    // Lệnh 0x02: Đọc nút bấm PC13
-                    uint8_t btn = (uint8_t)Button_ReadState();
-                    // Gửi phản hồi (CMD = 0x82)
-                    Protocol_SendPacket(0x82, &btn, 1);
-                    break;
-                }
-
-                case 0x03: {
-                    // Lệnh 0x03: Echo toàn bộ Payload
-                    // Gửi ngược lại đúng dữ liệu nhận được với CMD = 0x83
-                    Protocol_SendPacket(0x83, rx_packet.payload, rx_packet.len);
-                    break;
-                }
-
-                case 0x04: {
-                    // Lệnh 0x04: Điều khiển chế độ Auto Blink 
-                    if (rx_packet.len >= 1) {
-                        if (rx_packet.payload[0] == 1) {
-                            g_mode = 0; // Bật Auto Blink 500ms
-                        } else {
-                            g_mode = 1; // Tắt Auto Blink
-                            GPIO_WriteLED(0);
-                        }
-                    } else {
-                        g_mode = !g_mode;
-                    }
-                    // Gửi phản hồi ACK (CMD = 0x84) kèm trạng thái g_mode hiện tại
-                    uint8_t current_blink = (g_mode == 0) ? 1 : 0;
-                    Protocol_SendPacket(0x84, &current_blink, 1);
-                    break;
-                }
-
-                default:
-                    // Lệnh không hỗ trợ: Gửi NACK (CMD = 0xFF)
-                    Protocol_SendPacket(0xFF, &rx_packet.cmd, 1);
-                    break;
-            }
-        }
-    }
-}
+/* --- Khai báo hàm --- */
+static void bsp_init(void);
+static void app_gpio_run(void);
+static void app_systick_run(void);
+static void app_uart_run(void);
+static void app_exti_run(void);
+static void app_protocol_run(void);
+static void app_dma_run(void);
 
 int main(void) {
-    // Khởi tạo phần cứng và bộ phân tích gói tin
-    BSP_Init();
-    Protocol_Init();
+    bsp_init();
 
-    const uint8_t ready_msg[] = {'R', 'E', 'A', 'D', 'Y'};
-    Protocol_SendPacket(0x00, ready_msg, sizeof(ready_msg));
-
-    while (1) {
-        Task_BlinkLED();
-        Task_ProcessProtocol();
-    }
+#if (APP_MODE == MODE_GPIO)
+    app_gpio_run();
+#elif (APP_MODE == MODE_SYSTICK)
+    app_systick_run();
+#elif (APP_MODE == MODE_UART)
+    app_uart_run();
+#elif (APP_MODE == MODE_EXTI)
+    app_exti_run();
+#elif (APP_MODE == MODE_PROTOCOL)
+    app_protocol_run();
+#elif (APP_MODE == MODE_DMA)
+    app_dma_run();
+#endif
 
     return 0;
+}
+
+/* Khởi tạo ngoại vi */
+static void bsp_init(void) {
+    systick_init();
+    gpio_init();
+    uart2_init(115200);
+    dma1_usart2_tx_init();
+}
+
+/* 1. Test GPIO (Nút nhấn & LED) */
+static void app_gpio_run(void) {
+    while (1) {
+        if (gpio_read_pin(GPIOC, 13) == 0) {
+            gpio_set_pin(GPIOA, 5);
+        } else {
+            gpio_reset_pin(GPIOA, 5);
+        }
+    }
+}
+
+/* 2. Test SysTick Delay */
+static void app_systick_run(void) {
+    while (1) {
+        gpio_toggle_pin(GPIOA, 5);
+        systick_delay_ms(500);
+    }
+}
+
+/* 3. Test UART Echo */
+static void app_uart_run(void) {
+    uart_send_string("UART Echo Mode Ready\r\n");
+    while (1) {
+        char c = uart_read_char();
+        uart_send_char(c);
+    }
+}
+
+/* 4. Test Ngắt ngoài EXTI */
+static void app_exti_run(void) {
+    uart_send_string("EXTI Mode Ready\r\n");
+    while (1) {
+        __WFI();
+    }
+}
+
+/* 5. Giao thức Protocol & Parser */
+static void app_protocol_run(void) {
+    uart_send_string("Protocol Mode Ready\r\n");
+    while (1) {
+        if (protocol_is_packet_ready()) {
+            protocol_process_command();
+        }
+    }
+}
+
+/* 6. Truyền UART tốc độ cao qua DMA */
+static void app_dma_run(void) {
+    const uint8_t msg[] = "[DMA] Data transferred without CPU overhead!\r\n";
+    uint32_t last_tick = 0;
+
+    while (1) {
+        /* Gửi chuỗi định kỳ 1 giây qua DMA */
+        if (systick_get_tick() - last_tick >= 1000) {
+            last_tick = systick_get_tick();
+
+            if (dma1_usart2_tx_is_completed()) {
+                dma1_usart2_tx_start(msg, sizeof(msg) - 1);
+            }
+        }
+
+        /* CPU xử lý tác vụ khác đồng thời */
+        gpio_toggle_pin(GPIOA, 5);
+        systick_delay_ms(100);
+    }
 }
