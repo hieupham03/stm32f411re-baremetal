@@ -70,18 +70,23 @@ def send_ota(port: str, baud: int, bin_path: str) -> int:
     with serial.Serial(port, baud, timeout=0.5) as ser:
         ser.reset_input_buffer()
 
-        # 1. Send trigger 'U' until bootloader responds 'R'
-        print("[OTA] Sending trigger 'U' (reset board or hold B1 if needed)...")
+        # 1. Send trigger 'U' until bootloader responds 'R' (ignore '[BOOT] ...' banner lines)
+        print("[OTA] Sending trigger 'U' (press RESET on board now if not in boot mode)...")
         ready = False
-        for _ in range(20):
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline:
             ser.write(b"U")
-            rsp = read_exact(ser, 1, timeout_s=0.3)
-            if rsp == b"R":
-                ready = True
-                break
+            chunk = ser.read(128)
+            if chunk:
+                tail = chunk.split(b"\n")[-1]
+                if b"R" in tail:
+                    ready = True
+                    break
+            time.sleep(0.1)
         if not ready:
             print("[OTA] ERROR: Bootloader did not respond with 'R'.", file=sys.stderr)
             return 1
+        ser.reset_input_buffer()
         print("[OTA] Bootloader READY.")
 
         # 2. Send 4-byte little-endian firmware size & wait for erase ACK ('A')
