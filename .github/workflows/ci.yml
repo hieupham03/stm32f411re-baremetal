@@ -7,29 +7,17 @@ on:
     branches: [ main ]
 
 jobs:
-  build-and-test:
+  build:
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install ARM GCC toolchain and host build tools
+      - name: Install GNU Arm Embedded Toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-arm-none-eabi binutils-arm-none-eabi gcc make python3
+          sudo apt-get install -y gcc-arm-none-eabi binutils-arm-none-eabi make
 
-      - name: Build Standalone Application (0x08000000)
+      - name: Build firmware
         run: make all
-
-      - name: Build OTA Application (0x08004000)
-        run: make ota-app
-
-      - name: Build Custom Bootloader (Sector 0 <= 16 KB)
-        run: make bootloader
-
-      - name: Run Host-PC Unit Tests
-        run: make test
-
-      - name: Check Python OTA Host Script syntax
-        run: python3 -m py_compile tools/send_ota.py

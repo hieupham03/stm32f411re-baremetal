@@ -4,16 +4,19 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-#define DMA_UART2_RX_BUF_SIZE   256U
-
-/* --- USART2 TX DMA (DMA1 Stream 6, Channel 4) --- */
+/**
+ * @brief Initialize DMA1 Stream 6 (Channel 4) for USART2 TX.
+ */
 void DMA1_USART2_TxInit(void);
-void DMA1_USART2_TxStart(const uint8_t *data, uint16_t length);
-bool DMA1_USART2_TxIsIdle(void);
 
-/* --- USART2 RX Circular DMA (DMA1 Stream 5, Channel 4) --- */
-void DMA1_USART2_RxCircularInit(void);
-uint16_t DMA1_USART2_RxAvailable(void);
-uint8_t DMA1_USART2_RxReadByte(uint8_t *out_byte);
+/**
+ * @brief Start non-blocking USART2 TX transfer via DMA1 Stream 6.
+ */
+void DMA1_USART2_TxStart(const uint8_t *data, uint16_t length);
+
+/**
+ * @brief Return true when DMA1 Stream 6 is idle and ready for a new transfer.
+ */
+bool DMA1_USART2_TxIsIdle(void);
 
 #endif /* BSP_DMA_H */
