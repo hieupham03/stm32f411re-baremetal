@@ -33,13 +33,31 @@ static const uint32_t s_sector_start[7] = {
 
 static bool uart_read_byte_timeout(uint8_t *out, uint32_t timeout_ms) {
     uint32_t start = get_tick();
-    while ((USART2->SR & USART_SR_RXNE) == 0U) {
+    while (1) {
+        uint32_t sr = USART2->SR;
+        if (sr & (USART_SR_RXNE | USART_SR_ORE)) {
+            *out = (uint8_t)(USART2->DR & 0xFFU);
+            return true;
+        }
         if ((get_tick() - start) >= timeout_ms) {
             return false;
         }
     }
-    *out = (uint8_t)(USART2->DR & 0xFFU);
-    return true;
+}
+
+static bool uart_wait_for_trigger(uint32_t window_ms) {
+    uint32_t start = get_tick();
+    uint8_t ch = 0U;
+    while ((get_tick() - start) < window_ms) {
+        uint32_t sr = USART2->SR;
+        if (sr & (USART_SR_RXNE | USART_SR_ORE)) {
+            ch = (uint8_t)(USART2->DR & 0xFFU);
+            if (ch == OTA_CMD_TRIGGER) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 static bool uart_read_u32_le(uint32_t *out, uint32_t timeout_ms) {
@@ -200,12 +218,11 @@ int main(void) {
 
     /* Hold Blue Button (PC13) at reset to force OTA mode, or wait 2s for 'U' */
     bool force_ota = (Button_ReadState() == BUTTON_PRESSED);
-    uint8_t trigger = 0U;
 
     if (force_ota) {
         UART2_WriteString("[BOOT] Button held -> Waiting for OTA trigger ('U')...\r\n");
         while (1) {
-            if (uart_read_byte_timeout(&trigger, 500U) && (trigger == OTA_CMD_TRIGGER)) {
+            if (uart_wait_for_trigger(500U)) {
                 if (ota_receive_firmware() && app_is_valid()) {
                     jump_to_application();
                 }
@@ -214,7 +231,7 @@ int main(void) {
         }
     }
 
-    if (uart_read_byte_timeout(&trigger, OTA_WAIT_TRIGGER_MS) && (trigger == OTA_CMD_TRIGGER)) {
+    if (uart_wait_for_trigger(OTA_WAIT_TRIGGER_MS)) {
         if (ota_receive_firmware() && app_is_valid()) {
             jump_to_application();
         }
@@ -229,7 +246,7 @@ int main(void) {
     /* No valid application present: wait forever for OTA */
     UART2_WriteString("[BOOT] No valid App found. Listening for OTA...\r\n");
     while (1) {
-        if (uart_read_byte_timeout(&trigger, 200U) && (trigger == OTA_CMD_TRIGGER)) {
+        if (uart_wait_for_trigger(200U)) {
             if (ota_receive_firmware() && app_is_valid()) {
                 jump_to_application();
             }

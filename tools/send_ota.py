@@ -67,24 +67,25 @@ def send_ota(port: str, baud: int, bin_path: str) -> int:
     print(f"[OTA] File: {bin_path} ({fw_size} bytes), CRC32: 0x{crc32:08X}")
     print(f"[OTA] Opening {port} @ {baud} baud...")
 
-    with serial.Serial(port, baud, timeout=0.5) as ser:
+    with serial.Serial(port, baud, timeout=0.1) as ser:
         ser.reset_input_buffer()
 
         # 1. Send trigger 'U' until bootloader responds 'R' (ignore '[BOOT] ...' banner lines)
         print("[OTA] Sending trigger 'U' (press RESET on board now if not in boot mode)...")
         ready = False
+        rx_log = bytearray()
         deadline = time.monotonic() + 10.0
         while time.monotonic() < deadline:
             ser.write(b"U")
             chunk = ser.read(128)
             if chunk:
+                rx_log.extend(chunk)
                 tail = chunk.split(b"\n")[-1]
                 if b"R" in tail:
                     ready = True
                     break
-            time.sleep(0.1)
         if not ready:
-            print("[OTA] ERROR: Bootloader did not respond with 'R'.", file=sys.stderr)
+            print(f"[OTA] ERROR: Bootloader did not respond with 'R'. Received: {bytes(rx_log)!r}", file=sys.stderr)
             return 1
         ser.reset_input_buffer()
         print("[OTA] Bootloader READY.")
