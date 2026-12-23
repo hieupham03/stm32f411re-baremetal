@@ -43,10 +43,12 @@ BOOT_SRCS := bootloader/src/main.c \
              core/src/startup_stm32f411xe.c \
              core/src/system_stm32f4xx.c
 
-CFLAGS    := -mcpu=cortex-m4 \
+MCU_FLAGS := -mcpu=cortex-m4 \
              -mthumb \
              -mfloat-abi=hard \
-             -mfpu=fpv4-sp-d16 \
+             -mfpu=fpv4-sp-d16
+
+CFLAGS    := $(MCU_FLAGS) \
              -g3 \
              -O2 \
              -Wall \
@@ -62,7 +64,8 @@ ifdef APP_MODE
 CFLAGS    += -DAPP_MODE=$(APP_MODE)
 endif
 
-LDFLAGS_COMMON := -nostartfiles \
+LDFLAGS_COMMON := $(MCU_FLAGS) \
+                  -nostartfiles \
                   -nostdlib \
                   -Wl,--gc-sections \
                   -Wl,--cref
