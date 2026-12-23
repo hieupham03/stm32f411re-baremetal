@@ -1,5 +1,7 @@
 #include "protocol.h"
+#ifndef HOST_TEST
 #include "uart.h"
+#endif
 
 static ParserState_t current_state = STATE_WAIT_HEADER;
 
@@ -82,6 +84,7 @@ uint8_t Protocol_ParseChar(uint8_t byte, Packet_t *packet) {
     return packet_ready;
 }
 
+#ifndef HOST_TEST
 void Protocol_SendPacket(uint8_t cmd, const uint8_t *payload, uint8_t len) {
     uint8_t checksum = 0;
     // 1. Giới hạn độ dài payload tối đa
@@ -104,4 +107,5 @@ void Protocol_SendPacket(uint8_t cmd, const uint8_t *payload, uint8_t len) {
     // 6. Gửi byte Checksum cuối cùng
     UART2_WriteChar(checksum);
 }
+#endif
 

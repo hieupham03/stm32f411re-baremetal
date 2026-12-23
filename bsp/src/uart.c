@@ -100,15 +100,18 @@ uint8_t UART2_RxBuffer_Read(uint8_t *byte) {
  * @brief Trình phục vụ ngắt USART2 (USART2 Interrupt Service Routine)
  */
 void USART2_IRQHandler(void) {
-    // Kiểm tra cờ ngắt nhận RXNE
-    if (USART2->SR & USART_SR_RXNE) {
-        uint8_t data = (uint8_t)(USART2->DR & 0xFFU);
-        uint16_t next_tail = (rx_ring_buffer.tail + 1U) % UART_RX_BUFFER_SIZE;
+    uint32_t sr = USART2->SR;
 
-        // Nếu buffer chưa đầy, lưu vào buffer và tăng tail
-        if (next_tail != rx_ring_buffer.head) {
-            rx_ring_buffer.buffer[rx_ring_buffer.tail] = data;
-            rx_ring_buffer.tail = next_tail;
+    /* Handle Overrun Error (ORE): reading SR then DR clears ORE */
+    if (sr & (USART_SR_RXNE | USART_SR_ORE)) {
+        uint8_t data = (uint8_t)(USART2->DR & 0xFFU);
+        if (sr & USART_SR_RXNE) {
+            uint16_t next_tail = (uint16_t)((rx_ring_buffer.tail + 1U) % UART_RX_BUFFER_SIZE);
+
+            if (next_tail != rx_ring_buffer.head) {
+                rx_ring_buffer.buffer[rx_ring_buffer.tail] = data;
+                rx_ring_buffer.tail = next_tail;
+            }
         }
     }
 }

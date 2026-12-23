@@ -1,70 +1,170 @@
-# Dự án Lập trình Bare-Metal STM32F411RE
+# STM32F411RE Bare-Metal Firmware & Custom OTA Bootloader
 
-Dự án này tập trung vào việc nghiên cứu và phát triển mã nguồn ở cấp độ thanh ghi (register level) cho vi điều khiển STM32F411RE trên board mạch Nucleo-F411RE. Mã nguồn được phát triển trực tiếp thông qua các file định nghĩa thanh ghi chuẩn CMSIS, không sử dụng các thư viện trừu tượng như STM32Cube HAL hay LL.
+Dự án xây dựng hoàn chỉnh hệ thống firmware **100% Bare-Metal ở cấp độ thanh ghi (Register-Level)** cho vi điều khiển **STM32F411RE (ARM Cortex-M4F @ 100 MHz)** trên board **Nucleo-F411RE**. Toàn bộ mã nguồn được phát triển trực tiếp dựa trên CMSIS header (`stm32f411xe.h`) và Reference Manual **RM0383**, **không sử dụng STM32Cube HAL hay LL**.
 
----
-
-## Kiến trúc phần mềm
-
-Hệ thống được tổ chức theo cấu trúc phân lớp (Layered Architecture):
-
-* **app/**: Tầng ứng dụng (Application Layer). Chứa logic nghiệp vụ chính của hệ thống và độc lập với phần cứng.
-  * `app/src/main.c`: Điểm khởi đầu của chương trình và vòng lặp giám sát tác vụ.
-* **bsp/** (Board Support Package): Tầng hỗ trợ phần cứng. Chứa các driver điều khiển ngoại vi ở mức thanh ghi do lập trình viên tự xây dựng.
-  * `bsp/src/gpio.c`: Driver cấu hình và điều khiển các chân GPIO.
-  * `bsp/src/systick.c`: Driver cấu hình ngắt thời gian thực SysTick để đo lường thời gian.
-* **core/**: Tầng khởi động và cấu hình cốt lõi của vi điều khiển.
-  * `core/src/startup_stm32f411xe.c`: File khởi động viết bằng ngôn ngữ C (thực hiện cấu hình phân vùng RAM/BSS và thiết lập Vector Table).
-  * `core/src/system_stm32f4xx.c`: Hàm khởi tạo hệ thống và cấu hình clock PLL lên tần số 100MHz từ nguồn HSI.
-  * `core/inc/`: Chứa các file tiêu chuẩn CMSIS định nghĩa địa chỉ thanh ghi của chip.
-* **Makefile**: Kịch bản quản lý quá trình biên dịch và liên kết mã nguồn.
-* **f411re.ld**: Linker script chịu trách nhiệm phân bổ sơ đồ bộ nhớ FLASH và SRAM vật lý.
+Dự án bao phủ trọn vẹn từ tầng khởi động Core (`startup`, `linker script`, `PLL 100 MHz`, `FPU`, `HardFault capture`), hệ thống Driver ngoại vi BSP (`GPIO`, `SysTick`, `EXTI`, `UART`, `Circular DMA`, `ADC DMA`, `DWT Profiler`, `TIM2`, `TIM1 PWM`, `I2C1 + Bus Recovery`, `OLED SSD1306 Dirty Rectangles`, `MPU6050`, `BME280`, `Sleep Mode`, `Internal Flash`), **Host-PC Unit Tests**, cho đến **Custom Bootloader + UART OTA Updater**.
 
 ---
 
-## Yêu cầu hệ thống
+## 1. Kiến trúc phần mềm (Layered Architecture)
 
-### Phần cứng
-* Board mạch Nucleo-F411RE (hoặc mạch phát triển sử dụng chip STM32F411RE).
-* Cáp USB kết nối để nạp chương trình và giao tiếp cổng nối tiếp (UART).
-
-### Công cụ phát triển
-* Trình biên dịch: `arm-none-eabi-gcc` (GNU Arm Embedded Toolchain).
-* Công cụ build: `make` (đối với Linux/Mac) hoặc `mingw32-make` (đối với Windows).
-* Công cụ nạp và gỡ lỗi: `openocd`.
+```text
+STM32F411RE-Bare-Metal/
+├── app/                         # Application Layer (độc lập phần cứng)
+│   ├── inc/
+│   │   ├── main.h
+│   │   ├── protocol.h           # FSM Protocol Parser [0xAA | CMD | LEN | PAYLOAD | XOR]
+│   │   └── crc32.h              # IEEE 802.3 CRC-32 (khớp Python zlib.crc32)
+│   └── src/
+│       ├── main.c               # 7 chế độ demo (Full System, Blink, PWM, DMA Profiler, Sleep, Flash, HardFault)
+│       ├── protocol.c
+│       └── crc32.c
+├── bsp/                         # Board Support Package (Register-Level Drivers)
+│   ├── inc/ & src/
+│   │   ├── bsp.*                # Khởi tạo tổng hợp ngoại vi
+│   │   ├── gpio.*               # LED onboard PA5 (BSRR atomic write)
+│   │   ├── systick.*            # Ngắt SysTick 1 ms, get_tick(), delay_ms()
+│   │   ├── button.*             # EXTI13 (PC13) + software debounce 50 ms + callback
+│   │   ├── fault.*              # HardFault stacked frame capture (PC/LR/CFSR/BFAR)
+│   │   ├── uart.*               # USART2 115200 baud (Polling + RXNE IRQ + Ring Buffer + ORE handling)
+│   │   ├── dma.*                # DMA1 Stream 6 Ch4 (USART2 TX) & Stream 5 Ch4 (USART2 RX Circular)
+│   │   ├── adc.*                # ADC1 Continuous + DMA2 Stream 0 Ch0 (PA0) + Moving Average
+│   │   ├── profiler.*           # Cortex-M4 DWT CYCCNT cycle profiler (10 ns resolution)
+│   │   ├── tim2.*               # TIM2 periodic 1 ms interrupt (TIM2CLK = 100 MHz)
+│   │   ├── tim1_pwm.*           # TIM1 CH1 PWM Mode 1 trên PA8 (AF1, BDTR.MOE)
+│   │   ├── i2c.*                # I2C1 Master (100/400 kHz), timeout & 9-clock Bus Lock Recovery
+│   │   ├── oled_ssd1306.*       # SSD1306 128x64 driver + Dirty Rectangles partial flush
+│   │   ├── mpu6050.*            # MPU6050 6-axis IMU driver (I2C1)
+│   │   ├── bme280.*             # BME280 Temp/Press/Hum driver + factory calibration
+│   │   ├── power.*              # Sleep Mode (WFI) & EXTI Wakeup
+│   │   └── flash.*              # Internal Flash Sector Erase (0..7) & Word/Buffer Program
+├── core/                        # Core Startup, Clock & CMSIS Headers
+│   ├── inc/                     # CMSIS Core + stm32f411xe.h
+│   └── src/
+│       ├── startup_stm32f411xe.c # Vector table đặt tại Flash (.isr_vector), copy .data, zero .bss
+│       └── system_stm32f4xx.c   # FPU enable (CPACR), VOS Scale 1, Flash 3WS, PLL HSI -> 100 MHz
+├── bootloader/                  # Custom UART OTA Bootloader (Sector 0 <= 16 KB)
+│   ├── boot_f411.ld             # Linker script: Flash 0x08000000 (16 KB)
+│   └── src/main.c               # OTA receiver, Flash erase/write, CRC32 verify, VTOR + Jump
+├── tests/                       # Host-PC Unit Tests (Unity-style)
+│   ├── unity_mini.h             # Assertion macros & test runner
+│   └── test_main.c              # Test Protocol Parser, Ring Buffer, CRC32, Dirty Rectangles
+├── tools/
+│   └── send_ota.py              # Python CLI gửi firmware .bin qua UART (chunked ACK/NACK + CRC32)
+├── f411re.ld                    # Standalone App Linker Script (0x08000000, 512 KB)
+├── app_f411.ld                  # OTA App Linker Script (0x08004000, 368 KB)
+├── Makefile                     # Build App, OTA-App, Bootloader, Unit Tests & OpenOCD Flash
+└── docs/ & tailieu/             # Reference Manual RM0383 & tài liệu lộ trình
+```
 
 ---
 
-## Hướng dẫn vận hành
+## 2. Sơ đồ chân phần cứng (Nucleo-F411RE Pinout)
 
-Thực hiện các lệnh sau tại thư mục gốc của dự án thông qua Terminal:
+| Ngoại vi | Chân MCU | Chức năng / AF | Ghi chú |
+| :--- | :--- | :--- | :--- |
+| **LED2 (Onboard)** | `PA5` | GPIO Output Push-Pull | Active-HIGH |
+| **User Button B1** | `PC13` | GPIO Input Pull-Up / `EXTI13` | Active-LOW, Falling Edge, Debounce 50 ms |
+| **USART2 (ST-Link VCP)** | `PA2` (TX), `PA3` (RX) | `AF7` — 115200 8N1 | DMA1 Stream 6 Ch4 (TX) & Stream 5 Ch4 (RX Circular) |
+| **ADC1 Sensor (LDR)** | `PA0` | `ADC1_IN0` (Analog) | Continuous Mode + DMA2 Stream 0 Ch0 |
+| **TIM1 PWM** | `PA8` | `AF1` (`TIM1_CH1`) | PWM Mode 1, 1 kHz, duty 0–100% |
+| **I2C1 Bus** | `PB6` (SCL), `PB7` (SDA) | `AF4` Open-Drain Pull-Up | OLED SSD1306 (`0x3C`), MPU6050 (`0x68`), BME280 (`0x76`) |
 
-### Làm sạch thư mục build cũ
+---
+
+## 3. Phân vùng bộ nhớ Flash (OTA Memory Map)
+
+STM32F411RE sở hữu **512 KB Flash** (chia làm 8 Sector: 0–7) và **128 KB SRAM** (`0x20000000`):
+
+| Phân vùng | Sector | Địa chỉ bắt đầu | Kích thước | Linker Script | Vai trò |
+| :--- | :---: | :---: | :---: | :--- | :--- |
+| **Bootloader** | Sector 0 | `0x08000000` | 16 KB | [boot_f411.ld](bootloader/boot_f411.ld) | Kiểm tra OTA trigger, ghi Flash, verify CRC32, set `SCB->VTOR` & Jump |
+| **Application (OTA)** | Sector 1–6 | `0x08004000` | 368 KB | [app_f411.ld](app_f411.ld) | Firmware chính khi chạy cùng Bootloader |
+| **User Config** | Sector 7 | `0x08060000` | 128 KB | — | Lưu cấu hình bền vững trên Flash nội |
+
+*(Khi nạp độc lập không dùng Bootloader, dùng [f411re.ld](f411re.ld) tại `0x08000000`.)*
+
+---
+
+## 4. Yêu cầu công cụ
+
+- **ARM Toolchain:** `arm-none-eabi-gcc`, `arm-none-eabi-objcopy`, `arm-none-eabi-size`
+- **Build tool:** `mingw32-make` (Windows) hoặc `make` (Linux/macOS)
+- **Host compiler (Unit Test):** `gcc`
+- **Flash / Debug:** `openocd` + ST-Link V2-1 (tích hợp trên Nucleo-F411RE) + `arm-none-eabi-gdb`
+- **OTA Host Script:** Python 3 + `pyserial` (`pip install pyserial`)
+
+---
+
+## 5. Hướng dẫn Build, Test, Flash & OTA
+
+### 5.1. Build & nạp ứng dụng độc lập (Standalone)
 ```bash
 mingw32-make clean
+mingw32-make all            # Tạo build/app.elf, build/app.hex, build/app.bin
+mingw32-make flash          # Nạp qua OpenOCD + ST-Link
 ```
 
-### Biên dịch dự án
+Chọn chế độ demo cụ thể lúc build (mặc định `APP_MODE=0` — Full System):
 ```bash
-mingw32-make
+mingw32-make clean
+mingw32-make all APP_MODE=3 # 0:Full | 1:Blink | 2:TIM2+PWM | 3:DMA+Profiler | 4:Sleep | 5:Flash | 6:HardFault Lab
 ```
 
-### Nạp chương trình vào vi điều khiển
+### 5.2. Chạy Unit Test trên Host PC
+Kiểm thử độc lập logic **Protocol Parser FSM**, **Ring Buffer**, **IEEE CRC-32**, và **OLED Dirty Rectangles**:
 ```bash
-mingw32-make flash
+mingw32-make test
 ```
+
+### 5.3. Quy trình cập nhật Firmware qua UART OTA
+1. **Build & nạp Bootloader vào Sector 0 (`0x08000000`)** (chỉ cần làm 1 lần bằng ST-Link):
+   ```bash
+   mingw32-make bootloader
+   mingw32-make flash-boot
+   ```
+2. **Build bản Application cho OTA (link tại `0x08004000`)**:
+   ```bash
+   mingw32-make ota-app      # Tạo build/app_ota.bin
+   ```
+3. **Gửi firmware qua UART (không cần ST-Link)**:
+   - Giữ nút **Blue User Button (PC13)** khi nhấn Reset (hoặc gửi trong vòng 2 giây sau Reset).
+   - Chạy script Python:
+   ```bash
+   python tools/send_ota.py --port COM3 --baud 115200 --file build/app_ota.bin
+   ```
+
+### 5.4. Gỡ lỗi GDB & Thực hành HardFault
+1. Build với chế độ HardFault Lab: `mingw32-make all APP_MODE=6`
+2. Mở VS Code, nhấn `F5` để chạy cấu hình **Debug Bare-Metal (OpenOCD)** trong `.vscode/launch.json`.
+3. Khi MCU dừng tại `__BKPT(0)` trong `Fault_CaptureFrame()`, kiểm tra biến `g_fault_info` trên GDB console:
+   ```gdb
+   p/x g_fault_info
+   list *(g_fault_info.pc)
+   ```
+   Thanh ghi `pc`, `lr`, `cfsr`, `bfar` sẽ chỉ chính xác dòng lệnh gây crash.
 
 ---
 
-## Lộ trình phát triển Driver hệ thống
+## 6. Giao thức truyền thông (Binary Protocol)
 
-Quy trình tự xây dựng các module driver từ mức cơ bản đến nâng cao:
+### 6.1. Application Command Frame (`app/src/protocol.c`)
+```text
++--------+---------+--------+-------------------+--------------+
+| Header | Command | Length | Payload (0..64 B) | XOR Checksum |
+|  0xAA  |  1 byte | 1 byte |     N bytes       |    1 byte    |
++--------+---------+--------+-------------------+--------------+
+```
+- `Checksum = CMD ^ LEN ^ PAYLOAD[0] ^ ... ^ PAYLOAD[N-1]`
+- Danh sách lệnh hỗ trợ:
+  - `0x01`: `CMD_PING` → phản hồi `"PONG"`
+  - `0x02`: `CMD_SET_LED` (`payload[0] = 0/1`) → bật/tắt LED PA5
+  - `0x03`: `CMD_SET_PWM` (`payload[0] = 0..100`) → chỉnh duty PWM PA8
+  - `0x04`: `CMD_GET_TELEMETRY` → trả về 2 byte ADC average + 4 byte TIM2 ticks
+  - `0x05`: `CMD_ENTER_SLEEP` → đưa MCU vào Sleep Mode, đánh thức bằng nút PC13
 
-1. **Khởi động hệ thống và GPIO**: Hiện thực hóa cơ chế khởi tạo bộ nhớ RAM/BSS trong file Startup và điều khiển xuất nhập GPIO cơ bản (nháy LED).
-2. **Cấu hình PLL Clock và SysTick**: Thiết lập clock hệ thống đạt 100MHz bằng bộ nhân tần PLL và viết driver định thời ngắt SysTick (non-blocking delay).
-3. **Ngắt Timer cơ bản**: Cấu hình bộ định thời Timer 2 tạo ngắt chu kỳ 1ms phục vụ lập lịch.
-4. **Bộ điều chế độ rộng xung (PWM)**: Cấu hình Timer phát xung PWM ứng dụng điều khiển thiết bị ngoại vi.
-5. **Giao tiếp cổng nối tiếp (UART)**: Truyền nhận dữ liệu với máy tính thông qua cơ chế ngắt NVIC.
-6. **Bộ truy cập bộ nhớ trực tiếp (DMA)**: Cấu hình UART kết hợp với DMA để truyền nhận dữ liệu tốc độ cao, giải phóng tài nguyên CPU.
-7. **Bộ nhớ Flash nội**: Thực hiện các thao tác đọc/ghi dữ liệu cấu hình vào bộ nhớ Flash tích hợp của chip.
-8. **OTA Bootloader**: Thiết kế phân vùng nhớ và lập trình chương trình Bootloader để cập nhật chương trình từ xa thông qua giao thức tự chọn.
+### 6.2. Bootloader OTA Handshake (`bootloader/src/main.c` ↔ `tools/send_ota.py`)
+1. Host gửi `'U'` → Bootloader trả `'R'` (Ready).
+2. Host gửi 4 byte `fw_size` (little-endian) → Bootloader xóa các Sector App cần thiết và trả `'A'`.
+3. Host gửi từng chunk **64 byte + 1 byte XOR checksum** → Bootloader ghi Flash và trả `'A'` (ACK) hoặc `'N'` (NACK để retry).
+4. Host gửi 4 byte **IEEE CRC-32** → Bootloader tự tính CRC-32 trên toàn bộ vùng Flash vừa ghi; khớp trả `'D'` và jump sang `0x08004000`, sai trả `'E'`.
