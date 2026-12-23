@@ -168,3 +168,33 @@ mingw32-make test
 2. Host gửi 4 byte `fw_size` (little-endian) → Bootloader xóa các Sector App cần thiết và trả `'A'`.
 3. Host gửi từng chunk **64 byte + 1 byte XOR checksum** → Bootloader ghi Flash và trả `'A'` (ACK) hoặc `'N'` (NACK để retry).
 4. Host gửi 4 byte **IEEE CRC-32** → Bootloader tự tính CRC-32 trên toàn bộ vùng Flash vừa ghi; khớp trả `'D'` và jump sang `0x08004000`, sai trả `'E'`.
+
+---
+
+## 7. Kiểm thử, Đo lường & Bằng chứng phần cứng (Verification & Benchmarks)
+
+### 7.1. Kiểm thử tự động (CI & Host-PC Unit Tests)
+Mỗi lần push lên nhánh `main`, GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) tự động chạy:
+- Biên dịch `app` (`0x08000000`), `app_ota` (`0x08004000`), và `bootloader` (`0x08000000`, đảm bảo ≤ 16 KB Sector 0) với `-Wall -Wextra`.
+- Chạy 7 bài Unit Test trên Host PC (`make test`):
+  - `test_protocol_valid_packet_with_payload`
+  - `test_protocol_zero_length_payload`
+  - `test_protocol_noise_and_bad_checksum_recovery`
+  - `test_protocol_rejects_oversized_length`
+  - `test_ring_buffer_fill_drain_and_wraparound`
+  - `test_crc32_ieee_standard_vector` (`"123456789"` → `0xCBF43926`)
+  - `test_oled_dirty_rect_bounding_box`
+
+### 7.2. Bảng ghi nhận kết quả đo trên phần cứng thật (Nucleo-F411RE)
+Chạy từng chế độ `APP_MODE` trên mạch thật và điền số liệu/ảnh chụp vào thư mục `docs/evidence/`:
+
+| Hạng mục kiểm thử | Lệnh / Chế độ | Tiêu chí đạt | Kết quả đo thực tế | Bằng chứng |
+| :--- | :--- | :--- | :--- | :--- |
+| **Build Footprint** | `mingw32-make size` | Bootloader `< 16 KB` Flash | *(Điền `text / data / bss` sau khi build)* | Log `arm-none-eabi-size` |
+| **SysTick & EXTI13** | `APP_MODE=1` | LED PA5 đổi tốc độ 500ms ↔ 100ms, không bounce | *(Chờ đo trên board)* | Logic Analyzer / Video |
+| **TIM2 1ms & TIM1 PWM** | `APP_MODE=2` | PA8 tần số `1.00 kHz`, duty quét 0–100% | *(Chờ đo trên board)* | Ảnh Oscilloscope PA8 |
+| **UART Polling vs DMA** | `APP_MODE=3` | DMA setup `<<` Polling TX (~4.3 ms cho 50B @ 115200) | *(Điền số `us` từ DWT Profiler)* | Serial Terminal Log |
+| **I2C OLED & Bus Recovery** | `APP_MODE=0` | OLED hiển thị, rút nóng dây SDA không treo MCU | *(Chờ đo trên board)* | Ảnh OLED + Serial Log |
+| **Sleep Mode & EXTI Wake** | `APP_MODE=4` | Dòng tiêu thụ giảm khi `WFI`, PC13 đánh thức ngay | *(Điền dòng `mA` đo trên JP6 IDD)* | Ảnh Ampe kế / Serial Log |
+| **Flash Sector 7 & OTA** | `APP_MODE=5` & `send_ota.py` | Ghi/verify `0xCAFEBABE`, nạp OTA `app_ota.bin` thành công | *(Chờ test thực tế)* | Terminal log `send_ota.py` |
+
