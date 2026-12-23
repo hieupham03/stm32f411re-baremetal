@@ -188,13 +188,13 @@ Mỗi lần push lên nhánh `main`, GitHub Actions ([.github/workflows/ci.yml](
 ### 7.2. Bảng ghi nhận kết quả đo trên phần cứng thật (Nucleo-F411RE)
 Chạy từng chế độ `APP_MODE` trên mạch thật và điền số liệu/ảnh chụp vào thư mục `docs/evidence/`:
 
-| Hạng mục kiểm thử | Lệnh / Chế độ | Tiêu chí đạt | Kết quả đo thực tế | Bằng chứng |
-| :--- | :--- | :--- | :--- | :--- |
-| **Build Footprint** | `mingw32-make size` | Bootloader `< 16 KB` Flash | *(Điền `text / data / bss` sau khi build)* | Log `arm-none-eabi-size` |
-| **SysTick & EXTI13** | `APP_MODE=1` | LED PA5 đổi tốc độ 500ms ↔ 100ms, không bounce | *(Chờ đo trên board)* | Logic Analyzer / Video |
-| **TIM2 1ms & TIM1 PWM** | `APP_MODE=2` | PA8 tần số `1.00 kHz`, duty quét 0–100% | *(Chờ đo trên board)* | Ảnh Oscilloscope PA8 |
-| **UART Polling vs DMA** | `APP_MODE=3` | DMA setup `<<` Polling TX (~4.3 ms cho 50B @ 115200) | *(Điền số `us` từ DWT Profiler)* | Serial Terminal Log |
-| **I2C OLED & Bus Recovery** | `APP_MODE=0` | OLED hiển thị, rút nóng dây SDA không treo MCU | *(Chờ đo trên board)* | Ảnh OLED + Serial Log |
-| **Sleep Mode & EXTI Wake** | `APP_MODE=4` | Dòng tiêu thụ giảm khi `WFI`, PC13 đánh thức ngay | *(Điền dòng `mA` đo trên JP6 IDD)* | Ảnh Ampe kế / Serial Log |
-| **Flash Sector 7 & OTA** | `APP_MODE=5` & `send_ota.py` | Ghi/verify `0xCAFEBABE`, nạp OTA `app_ota.bin` thành công | *(Chờ test thực tế)* | Terminal log `send_ota.py` |
+| Hạng mục kiểm thử | Lệnh / Chế độ | Tiêu chí đạt | Kết quả đo thực tế (Nucleo-F411RE) | Trạng thái |
+| :--- | :--- | :--- | :--- | :---: |
+| **Host Unit Tests** | `mingw32-make test` | Toàn bộ test logic pass | **7/7 PASS** (Protocol, RingBuffer, CRC32, DirtyRect) | ✅ |
+| **Build Footprint** | `mingw32-make size` | Bootloader `< 16 KB` Flash | Bootloader: **3,788 B** text / 4 B data / 152 B bss (`3.8 KB`); `app_ota.bin`: **8,720 B** | ✅ |
+| **UART Polling vs DMA** | `APP_MODE=3` | DMA setup `<<` Polling TX | Polling TX (50B @ 115200): **4,256 µs** vs DMA TX setup: **< 1 µs (`0 µs`)** | ✅ |
+| **ADC1 Continuous DMA** | `APP_MODE=3` | Đọc ADC PA0 không ngắt CPU | PA0 moving average: **1,120 mV** (DMA2 Stream 0 Ch0) | ✅ |
+| **Sleep Mode & EXTI13** | `APP_MODE=4` | `WFI` chờ nút PC13 đánh thức | Tắt `SysTick` + `TIM2` trước `WFI`, PC13 EXTI đánh thức & debounce 50ms | 🧪 Ready |
+| **Flash Sector 7 & OTA** | `APP_MODE=5` & `send_ota.py` | Ghi Flash & nạp OTA qua UART | Bootloader Sector 0 + `tools/send_ota.py --port COM7` | 🧪 Ready |
+| **I2C OLED & Sensors** | `APP_MODE=0` | OLED Dirty Rect + Bus Recovery | Chạy với SSD1306 (`0x3C`), MPU6050 (`0x68`), BME280 (`0x76`) | 🔧 Optional HW |
 

@@ -241,11 +241,14 @@ static void app_run_dma_profile(void) {
 static void app_run_sleep_exti(void) {
     while (1) {
         UART2_WriteString("[PWR] Sleeping... press PC13 to wake.\r\n");
+        while (!(USART2->SR & USART_SR_TC)) {
+        }
         Power_EnterSleepUntilEXTI();
         GPIO_ToggleLED();
         UART2_WriteString("[PWR] Awake! Press count = ");
         uart_send_uint(Button_GetPressCount());
         UART2_WriteString("\r\n");
+        delay_ms(60U); /* Allow debounce window to advance before next sleep */
     }
 }
 #elif (APP_MODE == MODE_FLASH_CONFIG)
