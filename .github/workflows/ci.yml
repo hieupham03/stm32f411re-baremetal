@@ -7,17 +7,20 @@ on:
     branches: [ main ]
 
 jobs:
-  build:
+  build-and-test:
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install GNU Arm Embedded Toolchain
+      - name: Install GNU Arm Embedded Toolchain and Host GCC
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-arm-none-eabi binutils-arm-none-eabi make
+          sudo apt-get install -y gcc-arm-none-eabi binutils-arm-none-eabi gcc make
 
-      - name: Build firmware
+      - name: Build STM32F411RE Firmware
         run: make all
+
+      - name: Run Host-PC Unit Tests
+        run: make test

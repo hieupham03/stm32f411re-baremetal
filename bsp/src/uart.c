@@ -5,7 +5,8 @@
 static volatile UART_RingBuffer_t rx_ring_buffer = {
     .buffer = {0},
     .head = 0,
-    .tail = 0
+    .tail = 0,
+    .overflow_count = 0
 };
 
 void UART2_Init(uint32_t baudrate) {
@@ -96,6 +97,10 @@ uint8_t UART2_RxBuffer_Read(uint8_t *byte) {
     return 1;
 }
 
+uint32_t UART2_RxBuffer_GetOverflowCount(void) {
+    return rx_ring_buffer.overflow_count;
+}
+
 /**
  * @brief Trình phục vụ ngắt USART2 (USART2 Interrupt Service Routine)
  */
@@ -111,6 +116,8 @@ void USART2_IRQHandler(void) {
             if (next_tail != rx_ring_buffer.head) {
                 rx_ring_buffer.buffer[rx_ring_buffer.tail] = data;
                 rx_ring_buffer.tail = next_tail;
+            } else {
+                rx_ring_buffer.overflow_count++;
             }
         }
     }

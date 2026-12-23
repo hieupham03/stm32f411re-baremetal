@@ -1,27 +1,41 @@
 #include "protocol.h"
 #include "uart.h"
 
-static ParserState_t current_state = STATE_WAIT_HEADER;
-
-static Packet_t rx_packet;
-
-static uint8_t payload_counter = 0;
-
-static uint8_t computed_checksum = 0;
+static ParserState_t current_state     = STATE_WAIT_HEADER;
+static Packet_t      rx_packet;
+static uint8_t       payload_counter   = 0U;
+static uint8_t       computed_checksum = 0U;
+static uint32_t      last_byte_ms      = 0U;
 
 void Protocol_Init(void) {
-    current_state = STATE_WAIT_HEADER;
-    payload_counter = 0;
-    computed_checksum = 0;
+    current_state     = STATE_WAIT_HEADER;
+    payload_counter   = 0U;
+    computed_checksum = 0U;
+    last_byte_ms      = 0U;
+}
+
+void Protocol_CheckTimeout(uint32_t now_ms) {
+    if ((current_state != STATE_WAIT_HEADER) &&
+        ((now_ms - last_byte_ms) >= PROTOCOL_BYTE_TIMEOUT_MS)) {
+        current_state     = STATE_WAIT_HEADER;
+        payload_counter   = 0U;
+        computed_checksum = 0U;
+    }
+}
+
+uint8_t Protocol_ParseByte(uint8_t byte, uint32_t now_ms, Packet_t *packet) {
+    Protocol_CheckTimeout(now_ms);
+    last_byte_ms = now_ms;
+    return Protocol_ParseChar(byte, packet);
 }
 
 uint8_t Protocol_ParseChar(uint8_t byte, Packet_t *packet) {
-    uint8_t packet_ready = 0;
+    uint8_t packet_ready = 0U;
 
     switch (current_state) {
         case STATE_WAIT_HEADER:
             if (byte == PROTOCOL_HEADER) {
-                computed_checksum = 0;
+                computed_checksum = 0U;
                 current_state = STATE_WAIT_CMD;
             }
             break;
@@ -40,11 +54,10 @@ uint8_t Protocol_ParseChar(uint8_t byte, Packet_t *packet) {
             }
             computed_checksum ^= byte;
 
-            if (rx_packet.len == 0) {
+            if (rx_packet.len == 0U) {
                 current_state = STATE_WAIT_CHECKSUM;
-            }
-            else {
-                payload_counter = 0;
+            } else {
+                payload_counter = 0U;
                 current_state = STATE_WAIT_PAYLOAD;
             }
             break;
@@ -60,20 +73,19 @@ uint8_t Protocol_ParseChar(uint8_t byte, Packet_t *packet) {
             break;
 
         case STATE_WAIT_CHECKSUM:
-            /*So sánh Checksum nhận được với Checksum tự tính */
             if (byte == computed_checksum) {
-                // Checksum trùng khớp 
                 if (packet != 0) {
                     packet->cmd = rx_packet.cmd;
                     packet->len = rx_packet.len;
-                    for (uint8_t i = 0; i < rx_packet.len; i++) {
+                    for (uint8_t i = 0U; i < rx_packet.len; i++) {
                         packet->payload[i] = rx_packet.payload[i];
                     }
                 }
-                packet_ready = 1;             
+                packet_ready = 1U;
             }
             current_state = STATE_WAIT_HEADER;
             break;
+
         default:
             current_state = STATE_WAIT_HEADER;
             break;
@@ -83,25 +95,24 @@ uint8_t Protocol_ParseChar(uint8_t byte, Packet_t *packet) {
 }
 
 void Protocol_SendPacket(uint8_t cmd, const uint8_t *payload, uint8_t len) {
-    uint8_t checksum = 0;
-    // 1. Giới hạn độ dài payload tối đa
+    uint8_t checksum = 0U;
+
     if (len > PROTOCOL_MAX_PAYLOAD) {
         len = PROTOCOL_MAX_PAYLOAD;
     }
-    // 2. Gửi byte Header
-    UART2_WriteChar(PROTOCOL_HEADER);
-    // 3. Gửi Command và cập nhật Checksum
-    UART2_WriteChar(cmd);
+
+    UART2_WriteChar((char)PROTOCOL_HEADER);
+
+    UART2_WriteChar((char)cmd);
     checksum ^= cmd;
-    // 4. Gửi Length và cập nhật Checksum
-    UART2_WriteChar(len);
+
+    UART2_WriteChar((char)len);
     checksum ^= len;
-    // 5. Gửi từng byte Payload và cập nhật Checksum
-    for (uint8_t i = 0; i < len; i++) {
-        UART2_WriteChar(payload[i]);
+
+    for (uint8_t i = 0U; i < len; i++) {
+        UART2_WriteChar((char)payload[i]);
         checksum ^= payload[i];
     }
-    // 6. Gửi byte Checksum cuối cùng
-    UART2_WriteChar(checksum);
-}
 
+    UART2_WriteChar((char)checksum);
+}

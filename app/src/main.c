@@ -4,11 +4,11 @@
 #include "protocol.h"
 #include "main.h"
 
-/* --- Select active demo mode --- */
+/* --- Select active demo mode (Polling TX and DMA TX are strictly separated) --- */
 #define MODE_BLINK_EXTI     1   /* Non-blocking SysTick LED blink + EXTI13 button debounce */
 #define MODE_UART_ECHO      2   /* Interrupt-driven UART2 RX Ring Buffer echo */
-#define MODE_PROTOCOL       3   /* FSM Packet Parser [0xAA | CMD | LEN | PAYLOAD | XOR] */
-#define MODE_DMA_TX         4   /* Non-blocking USART2 TX prototype via DMA1 Stream 6 */
+#define MODE_PROTOCOL       3   /* Interrupt RX + FSM Packet Parser (Polling TX only) */
+#define MODE_DMA_TX         4   /* Non-blocking USART2 TX prototype via DMA1 Stream 6 only */
 
 #ifndef APP_MODE
 #define APP_MODE            MODE_PROTOCOL
@@ -76,36 +76,35 @@ static void app_run(void) {
 }
 #elif (APP_MODE == MODE_PROTOCOL)
 static void app_run(void) {
-    static const uint8_t banner[] = "[SYS] STM32F411RE Bare-Metal Ready (100 MHz, UART IRQ + Protocol + DMA TX)\r\n";
     uint32_t last_tick = 0U;
     Packet_t pkt;
 
     Protocol_Init();
-    if (DMA1_USART2_TxIsIdle()) {
-        DMA1_USART2_TxStart(banner, (uint16_t)(sizeof(banner) - 1U));
-    }
+    UART2_WriteString("[SYS] Protocol Mode Ready (100 MHz, UART RX IRQ + FSM Parser)\r\n");
 
     while (1) {
-        /* 1. Drain interrupt-driven UART RX ring buffer into FSM packet parser */
+        uint32_t now = get_tick();
+
+        /* 1. Reset FSM if an incomplete packet timed out */
+        Protocol_CheckTimeout(now);
+
+        /* 2. Drain interrupt-driven UART RX ring buffer into FSM packet parser */
         uint8_t rx_byte = 0U;
         while (UART2_RxBuffer_Read(&rx_byte)) {
-            if (Protocol_ParseChar(rx_byte, &pkt)) {
+            if (Protocol_ParseByte(rx_byte, now, &pkt)) {
                 handle_packet(&pkt);
             }
         }
 
-        /* 2. Handle debounced EXTI13 Blue User Button presses */
+        /* 3. Handle debounced EXTI13 Blue User Button presses (Polling TX only) */
         if (Button_WasPressed()) {
             GPIO_ToggleLED();
-            if (DMA1_USART2_TxIsIdle()) {
-                static const uint8_t btn_msg[] = "[EXTI13] Button PC13 pressed\r\n";
-                DMA1_USART2_TxStart(btn_msg, (uint16_t)(sizeof(btn_msg) - 1U));
-            }
+            UART2_WriteString("[EXTI13] Button PC13 pressed\r\n");
         }
 
-        /* 3. Non-blocking LED heartbeat every 500 ms */
-        if ((get_tick() - last_tick) >= 500U) {
-            last_tick = get_tick();
+        /* 4. Non-blocking LED heartbeat every 500 ms */
+        if ((now - last_tick) >= 500U) {
+            last_tick = now;
             GPIO_ToggleLED();
         }
     }
@@ -115,6 +114,9 @@ static void app_run(void) {
     static const uint8_t msg[] = "[DMA] USART2 TX transferred via DMA1 Stream 6 without CPU overhead\r\n";
     uint32_t last_tx_tick  = 0U;
     uint32_t last_led_tick = 0U;
+
+    /* Enable DMA1 Stream 6 TX exclusively in DMA mode (no Polling TX contention) */
+    DMA1_USART2_TxInit();
 
     while (1) {
         uint32_t now = get_tick();

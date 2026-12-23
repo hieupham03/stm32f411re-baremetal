@@ -6,5 +6,4 @@ void BSP_Init(void) {
     Button_Init();
     UART2_Init(115200UL);
     UART2_EnableRxInterrupt();
-    DMA1_USART2_TxInit();
 }
